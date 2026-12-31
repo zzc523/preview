@@ -397,6 +397,8 @@
           >4.5 Order Lookup <code>/order/query</code></a
         ><a class="l3" href="#46-order-list-orderlist"
           >4.6 Order List <code>/order/list</code></a
+        ><a class="l3" href="#461-order-transactions-ordertransactions"
+          >4.6.1 Order Transactions <code>/order/transactions</code></a
         ><a class="l3" href="#47-renewal-eligibility-iccidrenew"
           >4.7 Renewal Eligibility <code>/iccid/renew</code></a
         ><a class="l3" href="#48-eligible-renewal-products-iccidrenewproducts"
@@ -430,7 +432,7 @@
       </nav>
       <main>
         <blockquote class="note">
-          <p><strong>Document version: beta</strong> (2026-11-12)</p>
+          <p><strong>Document version: V1.1</strong> (2026-12-31)</p>
           <p>
             This guide is for downstream distributors. It covers ten integration areas: authentication, catalog, card issuance, idempotency, fulfillment, ICCID, renewal, refunds, balance, and callbacks. Response samples come from actual API responses, with ICCIDs, IMSIs, MSISDNs, and activation codes redacted.
           </p>
@@ -490,6 +492,11 @@
           <li>
             <a href="#46-order-list-orderlist"
               >4.6 Order List <code>/order/list</code></a
+            >
+          </li>
+          <li>
+            <a href="#461-order-transactions-ordertransactions"
+              >4.6.1 Order Transactions <code>/order/transactions</code></a
             >
           </li>
           <li>
@@ -952,8 +959,8 @@ Step 2  HTTP status == 200  -&gt;  Platform response. Parse JSON and check the b
                   </td>
                 </tr>
                 <tr>
-                  <td>Dedicated quota</td>
-                  <td><code>/order/list</code></td>
+                  <td>Shared quota</td>
+                  <td><code>/order/list</code> and <code>/order/transactions</code></td>
                 </tr>
                 <tr>
                   <td>Dedicated quota</td>
@@ -1016,7 +1023,8 @@ Step 2  HTTP status == 200  -&gt;  Platform response. Parse JSON and check the b
                 <td>
                   <code>products/list</code> <code>products/detail</code>
                   <code>cardType</code> <code>order/query</code>
-                  <code>order/list</code> <code>iccid/profile</code>
+                  <code>order/list</code> <code>order/transactions</code>
+                  <code>iccid/profile</code>
                   <code>order/usage</code> <code>iccid/renew</code>
                   <code>iccid/renewProducts</code> <code>account/balance</code>
                 </td>
@@ -3487,6 +3495,42 @@ public JsonNode waitForFulfilled(XpinEsimClient client, String clientOrderNo,
             >. A card's original issuance order and all renewal orders share one ICCID, so one lookup can retrieve them all.
           </p>
         </blockquote>
+        <hr />
+        <h3 id="461-order-transactions-ordertransactions">
+          4.6.1 Order Transactions <code>/order/transactions</code
+          ><a class="anchor" href="#461-order-transactions-ordertransactions">#</a>
+        </h3>
+        <p>
+          Lists successful orders, failed orders, and confirmed refunds for your account in chronological order, earliest first. This example retrieves transactions for December 2026 (UTC).
+        </p>
+        <figure class="code" data-lang="json">
+          <button class="copy" type="button">Copy</button>
+          <pre><code>{
+  "startTime": "2026-12-01T00:00:00.000Z",
+  "endTime": "2027-01-01T00:00:00.000Z",
+  "pageSize": 20
+}</code></pre>
+        </figure>
+        <ul>
+          <li>
+            Both <code>startTime</code> (inclusive) and <code>endTime</code> (exclusive) are required. Use ISO 8601 timestamps with a time zone and second or millisecond precision. The start time must precede the end time. An invalid range returns <code>400 ORDER_TIME_RANGE_INVALID</code>.
+          </li>
+          <li>
+            <code>pageSize</code> defaults to 20 and accepts values from 1 to 100. For each subsequent page, keep the same time range and pass the previous page’s <code>nextPageToken</code> as <code>pageToken</code>. The cursor is valid for 15 minutes and only for the same account, environment, and endpoint. An invalid cursor returns <code>400 ORDER_PAGE_TOKEN_INVALID</code>.
+          </li>
+          <li>
+            The response structure and product snapshots follow <code>/order/list</code>. Here, <code>orderStatus</code> describes each transaction. Card issuance and renewal orders are listed by acceptance time, with <code>FULFILLED</code> for success and <code>FAILED</code> for failure. A refunded order keeps its original <code>FULFILLED</code> entry and has a separate <code>REFUNDED</code> entry at the time the refund was confirmed. Both successful and failed orders precede refunds when their timestamps match. <code>fulfilledAt</code> is the original fulfillment time or <code>null</code> if the order was never fulfilled.
+          </li>
+          <li>
+            Only <code>/order/transactions</code> adjusts the sign of a disclosed <code>product.settlementPrice</code> based on the entry’s <code>orderStatus</code>. For a settlement price of <code>"2.000000"</code>, <code>FULFILLED</code> returns <code>"2.000000"</code>, <code>FAILED</code> returns <code>"0"</code>, and <code>REFUNDED</code> returns <code>"-2.000000"</code>. If the adapter omits the field or returns <code>null</code> or the placeholder <code>"0"</code>, that behavior is unchanged.
+          </li>
+          <li>
+            The same order can appear twice. For example, if cards are issued for xp1 and then xp2, followed by a refund for xp1, the entries are xp1 <code>FULFILLED</code>, xp2 <code>FULFILLED</code>, and xp1 <code>REFUNDED</code>, in that order. If the card for xp1 was issued last month and the refund was confirmed this month, only the refund appears in this month’s results for xp1.
+          </li>
+          <li>
+            Orders that reach a terminal status while you are paging through the results may fall within a time range you have already read. For reconciliation, query that range again.
+          </li>
+        </ul>
         <hr />
         <h3 id="47-renewal-eligibility-iccidrenew">
           4.7 Renewal Eligibility <code>/iccid/renew</code

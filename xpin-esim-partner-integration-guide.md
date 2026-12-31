@@ -1,6 +1,6 @@
 # XPIN eSIM 分销商 OpenAPI 接入说明
 
-> **文档版本：beta**（2026-10-15）
+> **文档版本：V1.1**（2026-12-31）
 >
 > 面向下游分销商的接入文档，覆盖认证、目录、开卡、幂等、履约、ICCID、续订、退款、余额、回调十条链路。
 > 文中的响应样本取自接口的真实返回，其中 ICCID、IMSI、MSISDN、激活码已做脱敏。
@@ -28,6 +28,7 @@
    - [4.4 开卡下单 `/order/create`](#44-开卡下单-ordercreate)
    - [4.5 订单查询 `/order/query`](#45-订单查询-orderquery)
    - [4.6 订单列表 `/order/list`](#46-订单列表-orderlist)
+   - [4.6.1 订单流水 `/order/transactions`](#461-订单流水-ordertransactions)
    - [4.7 续订资格判定 `/iccid/renew`](#47-续订资格判定-iccidrenew)
    - [4.8 可续订商品 `/iccid/renewProducts`](#48-可续订商品-iccidrenewproducts)
    - [4.9 续订下单 `/order/renew`](#49-续订下单-orderrenew)
@@ -266,7 +267,7 @@ apiKey=9:s:ak_demo&body.idempotencyKey=11:s:idem_0001&body.productCode=9:s:XP_DE
 > | 配额 | 接口 |
 > |---|---|
 > | 独立一份 | `/products/list`、`/products/detail`（两者**共用**这一份） |
-> | 独立一份 | `/order/list` |
+> | 共用一份 | `/order/list`、`/order/transactions` |
 > | 独立一份 | `/order/query` |
 > | 独立一份 | `/order/usage` |
 > | 独立一份 | `/iccid/profile` |
@@ -288,7 +289,7 @@ apiKey=9:s:ak_demo&body.idempotencyKey=11:s:idem_0001&body.productCode=9:s:XP_DE
 
 | scope | 覆盖接口 |
 |---|---|
-| `esim.read` | `products/list` `products/detail` `cardType` `order/query` `order/list` `iccid/profile` `order/usage` `iccid/renew` `iccid/renewProducts` `account/balance` |
+| `esim.read` | `products/list` `products/detail` `cardType` `order/query` `order/list` `order/transactions` `iccid/profile` `order/usage` `iccid/renew` `iccid/renewProducts` `account/balance` |
 | `esim.write` | `order/create` `order/renew` `order/refund` `sandbox/card/status`（仅沙盒，见 §7） |
 
 缺 `esim.write` 调写接口 → `403 SCOPE_FORBIDDEN`（在签名校验**之后**判定，所以它确实是权限问题，不是签名问题）。
@@ -523,7 +524,7 @@ Python 的 `bool` 是 `int` 的子类型，必须先判布尔，否则会把 `tr
 | `409` | `RENEW_NOT_ALLOWED` | 这张卡此刻不可续订 | 先调 `iccid/renew` 看 `reasons` |
 | `409` | `ORDER_NOT_REFUNDABLE` | 这一单现在不能退：未履约、已退款、或不具备可退款的计价信息 | 查 `/order/query` 看当前状态。**改参数改不出来**，见 §4.12 |
 | `409` | `REFUND_ALREADY_IN_PROGRESS` | 这一单已有一张在途退款单 | 等 `ORDER_REFUND_RESULT` 出结论后再发起，见 §4.12 |
-| `402` | `BALANCE_LIMIT_REACHED` | **预付费余额不足**：本单扣完会跌破你的透支额度，整单被拒、一分钱不扣 | 充值。**不要重试**，见下方 ⚠️ |
+| `402` | `BALANCE_LIMIT_REACHED` | **预付费余额不足**：下单时余额已到达你的透支额度，整单被拒、一分钱不扣 | 充值。**不要重试**，见下方 ⚠️ |
 | `503` | `BALANCE_ACCOUNT_NOT_FOUND` | 余额账户尚未就绪 | 联系平台开通后重试 |
 | `503` | `CURRENCY_MISMATCH` | 账户币种与商品币种不一致 | 联系平台核对，**改请求改不出来** |
 | `503` | `ORDER_NO_COLLISION` | 平台生成订单号时连续冲突，本次请求什么都没写、没扣 | 用**同一个** `idempotencyKey` 重新签名后重试 |
@@ -538,7 +539,7 @@ Python 的 `bool` 是 `int` 的子类型，必须先判布尔，否则会把 `tr
 > ⚠️ **`402` 请不要重试。**
 >
 > 你的账户在平台上是**预付费**的：`/order/create` 与 `/order/renew` 在受理时就按结算价扣款，
-> 余额扣完会跌破额度时整单被拒、一分钱不扣。在余额回升（充值，或在途订单落 `FAILED` / `REFUNDED`
+> 下单时余额已到达额度，整单被拒、一分钱不扣。在余额回升（充值，或在途订单落 `FAILED` / `REFUNDED`
 > 自动退回）之前，重试都是同一个结果。
 >
 > 请把 `402` 当成**需要人工介入**的信号（告警 + 暂停该
@@ -660,6 +661,7 @@ return body.data
 | `retailPrice` | string | 平台不披露零售价，恒为 `"0"` |
 | `currency` | string\|null | 币种，如 `USD` |
 | `configVersion` | number | 商品配置的**发布代次**：平台每次发布该商品都会递增，**即使内容未变**。可用于判断"需要重新拉取"，不能用于判断"内容确实变了" |
+| `countryCodeList` | string[]\|null | 覆盖国家/地区，ISO 3166-1 alpha-2 代码（大写，如 `JP`），主覆盖国在前，不重复。取不到时为 `null` —— 那是"未知"，不是"不覆盖任何国家"；**早期受理订单**的 `product` 块里恒为 `null` |
 
 > ⚠️ **类型里带 `null` 的字段都可能是 `null`**，`attributes` 尤其常见（见下节）。
 > 平台**不为可空字段的未知值编造默认值**（取不到就是 `null`）—— 请按上表的类型解析，不要假设可空字段一定有值。
@@ -670,6 +672,9 @@ return body.data
 >
 > `dataLimited: "N"` 的不限量套餐没有总量概念，`volume` 当前为 `"0.000000"` ——
 > 那是"没有额度上限"，不是"额度为零"。
+
+> ℹ️ **覆盖国家请以 `countryCodeList` 为准。** `mccList` 是网络维度的列表：一个国家可以有多个
+> MCC，也有不属于任何国家的 MCC（如国际/卫星网络），它不能一一换算成国家。
 
 > ℹ️ **需要不同的商品字段结构？** 上表是默认结构。若贵方的系统需要其它字段组织方式
 > （不同的字段名、额外的派生字段、或把覆盖范围/价格按贵方口径重排），
@@ -752,7 +757,20 @@ return body.data
         "settlementPrice": "0",
         "retailPrice": "0",
         "currency": "USD",
-        "configVersion": 9
+        "configVersion": 9,
+        "countryCodeList": [
+          "GE",
+          "KZ",
+          "UA",
+          "AM",
+          "KG",
+          "UZ",
+          "BY",
+          "TJ",
+          "MD",
+          "RU",
+          "AZ"
+        ]
       },
       {
         "productCode": "XP0909F3C1C8A9D7F97456F799",
@@ -793,7 +811,20 @@ return body.data
         "settlementPrice": "0",
         "retailPrice": "0",
         "currency": "USD",
-        "configVersion": 9
+        "configVersion": 9,
+        "countryCodeList": [
+          "GE",
+          "KZ",
+          "UA",
+          "AM",
+          "KG",
+          "UZ",
+          "BY",
+          "TJ",
+          "MD",
+          "RU",
+          "AZ"
+        ]
       }
     ],
     "hasMore": true,
@@ -916,7 +947,20 @@ public List<JsonNode> listAllProducts(XpinEsimClient client) throws Exception {
     "settlementPrice": "0",
     "retailPrice": "0",
     "currency": "USD",
-    "configVersion": 9
+    "configVersion": 9,
+    "countryCodeList": [
+      "GE",
+      "KZ",
+      "UA",
+      "AM",
+      "KG",
+      "UZ",
+      "BY",
+      "TJ",
+      "MD",
+      "RU",
+      "AZ"
+    ]
   },
   "code": 200,
   "msg": "ok",
@@ -1038,7 +1082,7 @@ JsonNode detail = client.invoke("/openapi/v1/products/detail",
 
 > ⚠️ **受理即扣款。** 平台在返回 `ACCEPTED` 的同一个事务里就按该商品的结算价从你的预付费余额扣了钱，不是等履约才扣。后续订单落 `FAILED`（不会出卡）或 `REFUNDED`（退款确认）时自动退回，中间态不动钱。极少数情况下订单状态会被事后更正（见 §5.1），余额随之重新扣回或退回。
 >
-> 余额不足以致本单会跌破额度时，**整单被拒、一分钱不扣**，返回 `402 BALANCE_LIMIT_REACHED`。
+> 下单时余额已到达额度，**整单被拒、一分钱不扣**，返回 `402 BALANCE_LIMIT_REACHED`。
 > **收到这个码请不要重试**，先完成充值，见 [§3](#3-错误码)。
 
 **示例响应**
@@ -1216,7 +1260,20 @@ public String createOrder(XpinEsimClient client, String productCode,
       "settlementPrice": "0",
       "retailPrice": "0",
       "currency": "USD",
-      "configVersion": 4
+      "configVersion": 4,
+      "countryCodeList": [
+        "GE",
+        "KZ",
+        "UA",
+        "AM",
+        "KG",
+        "UZ",
+        "BY",
+        "TJ",
+        "MD",
+        "RU",
+        "AZ"
+      ]
     }
   },
   "code": 200,
@@ -1376,7 +1433,20 @@ public JsonNode waitForFulfilled(XpinEsimClient client, String clientOrderNo,
           "settlementPrice": "0",
           "retailPrice": "0",
           "currency": "USD",
-          "configVersion": 4
+          "configVersion": 4,
+          "countryCodeList": [
+            "GE",
+            "KZ",
+            "UA",
+            "AM",
+            "KG",
+            "UZ",
+            "BY",
+            "TJ",
+            "MD",
+            "RU",
+            "AZ"
+          ]
         }
       },
       {
@@ -1418,7 +1488,8 @@ public JsonNode waitForFulfilled(XpinEsimClient client, String clientOrderNo,
           "settlementPrice": "0",
           "retailPrice": "0",
           "currency": "USD",
-          "configVersion": 2
+          "configVersion": 2,
+          "countryCodeList": null
         }
       }
     ],
@@ -1470,6 +1541,27 @@ public List<JsonNode> listOrdersByUser(XpinEsimClient client, String externalUse
 ```
 
 > **按 `iccid` 查是对账的主要抓手**：一张卡的开卡单与全部续订单都挂在同一个 ICCID 下，一次查全。
+
+---
+
+### 4.6.1 订单流水 `/order/transactions`
+
+按时间升序查询当前商户的成功订单、失败订单和已确认退款。下例查询 UTC 时间 2026 年 12 月的流水。
+
+```json
+{
+  "startTime": "2026-12-01T00:00:00.000Z",
+  "endTime": "2027-01-01T00:00:00.000Z",
+  "pageSize": 20
+}
+```
+
+- 必填 `startTime`（含）和 `endTime`（不含），均为带时区的 ISO 8601 时间，精确到秒或毫秒。开始时间必须早于结束时间，否则返回 `400 ORDER_TIME_RANGE_INVALID`。
+- `pageSize` 默认 20，范围 1–100。翻页时重复原时间范围，并将上一页的 `nextPageToken` 传入 `pageToken`。游标有效期 15 分钟，仅限本商户、环境和接口使用，校验失败返回 `400 ORDER_PAGE_TOKEN_INVALID`。
+- 响应结构和商品快照与 `/order/list` 相同。这里的 `orderStatus` 表示本条流水的状态。开卡或续订按订单受理时间列出，成功为 `FULFILLED`，失败为 `FAILED`。已退款订单保留原 `FULFILLED` 记录，并按退款确认时间另列一条 `REFUNDED`。时间相同时，成功和失败订单均排在退款记录之前。`fulfilledAt` 为原订单的履约时间，未履约时为 `null`。
+- 仅 `/order/transactions` 按本条流水的 `orderStatus` 调整已披露的 `product.settlementPrice`。例如原结算价为 `"2.000000"` 时，`FULFILLED` 返回正值 `"2.000000"`，`FAILED` 返回 `"0"`，`REFUNDED` 返回负值 `"-2.000000"`。适配器原本不返回该字段、返回 `null` 或占位值 `"0"` 时，保持原样。
+- 同一订单可以出现两次。例如 xp1、xp2 先后开卡，随后 xp1 退款，依次返回 xp1 的 `FULFILLED`、xp2 的 `FULFILLED` 和 xp1 的 `REFUNDED`。如果 xp1 上月开卡、本月退款，本月只返回它的退款记录。
+- 翻页期间才进入终态的订单可能落在已经读过的时间段内，对账时可重新查询该时间段。
 
 ---
 
@@ -1662,7 +1754,8 @@ public RenewCheck checkRenewable(XpinEsimClient client, String iccid, String pro
 {"data":{"list":[{"productCode":"XP2D6285459B2CB858B2E52390","productName":"Europe 365D 5GB","tagName":"Europe",
   "volume":"5120.000000","dataLimited":"Y","validity":365,"expireDay":365,"cardType":"ep3","productType":"DATA_PACKAGE",
   "mccList":["276","232","206","218","248","219","244","280","230","238","284","262","216","295","247","222","202","208","272","278","270","268","259","226","294","242","204","246","214","231","293","220","228","240","255","234","235","274"],
-  "attributes":null,"settlementPrice":"0","retailPrice":"0","currency":"USD","configVersion":1}],
+  "attributes":null,"settlementPrice":"0","retailPrice":"0","currency":"USD","configVersion":1,
+  "countryCodeList":["AL","AT","BE","BA","EE","HR","FI","CY","CZ","DK","BG","DE","HU","LI","LV","IT","GR","FR","IE","MT","LU","PT","MD","RO","MK","NO","NL","LT","ES","SK","SI","RS","CH","SE","UA","GB","IS"]}],
   "hasMore":false,"pageNo":1,"pageSize":1,"language":"en"},"code":200,"msg":"ok","t":1791543582196}
 
 // 一个都不能续（例：卡型规则为"日包独占"、卡上的日包还在用）
@@ -2534,12 +2627,25 @@ app.post('/xpin/webhook', async (req, res) => {
 
 | 项 | 值 |
 |---|---|
-| 送达判定 | **HTTP 2xx 且响应体 `code === "0000"`（字符串）** |
-| 失败情形 | 非 2xx、连接失败或响应超时（10 秒）、`code` 不是 `"0000"`、响应体超过 1 MB |
+| 送达判定 | **HTTP 2xx 且响应体是 JSON 对象，其 `code === "0000"`（字符串）** |
+| 失败情形 | 非 2xx、连接失败或响应超时（10 秒）、`code` 不是 `"0000"`、响应体不是 JSON 对象（见下方应答示例）、响应体超过 1 MB |
 | 重投节奏 | **退避**，见下表 |
 | 总尝试次数 | **7 次**（首投 + 6 次重投），之后不再重投 |
 | 重投时 | `eventId` 与 `data` **不变**；`timestamp` / `nonce` / `sign` **每次重新生成** |
 | ACK 之后 | **立即停止重投** |
+
+**应答示例**：只需要 `code` 一个字段，其余字段（如 `msg`）可有可无，平台不读。
+
+```
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"code":"0000"}
+```
+
+> ⚠️ **响应体直接写 JSON 对象，不要再把它序列化成 JSON 字符串。** 常见于框架把已经序列化好的字符串
+> 又交给 JSON 序列化器输出，线上得到的是 `"{\"code\":\"0000\"}"`（带外层引号与转义，21 字节）。
+> 这种写法平台目前**也按送达处理**，但它不是约定写法，请改为直接返回对象；再多包一层则判为失败。
 
 > ⚠️ **回调地址请直接填最终地址（例如直接写 `https://`），不要依赖重定向。** 平台会跟随 3xx 跳转、以跳转后的
 > 最终响应判定送达，但 `301` / `302` / `303` 跳转会把 `POST` 变成不带 body 的 `GET` —— 事件到不了你的处理逻辑。

@@ -1,6 +1,6 @@
 # XPIN eSIM 分销商 OpenAPI 接入说明
 
-> **文档版本：beta**（2026-11-12）
+> **文档版本：V1.1**（2026-12-31）
 >
 > 面向下游分销商的接入文档，覆盖认证、目录、开卡、幂等、履约、ICCID、续订、退款、余额、回调十条链路。
 > 文中的响应样本取自接口的真实返回，其中 ICCID、IMSI、MSISDN、激活码已做脱敏。
@@ -28,6 +28,7 @@
    - [4.4 开卡下单 `/order/create`](#44-开卡下单-ordercreate)
    - [4.5 订单查询 `/order/query`](#45-订单查询-orderquery)
    - [4.6 订单列表 `/order/list`](#46-订单列表-orderlist)
+   - [4.6.1 订单流水 `/order/transactions`](#461-订单流水-ordertransactions)
    - [4.7 续订资格判定 `/iccid/renew`](#47-续订资格判定-iccidrenew)
    - [4.8 可续订商品 `/iccid/renewProducts`](#48-可续订商品-iccidrenewproducts)
    - [4.9 续订下单 `/order/renew`](#49-续订下单-orderrenew)
@@ -266,7 +267,7 @@ apiKey=9:s:ak_demo&body.idempotencyKey=11:s:idem_0001&body.productCode=9:s:XP_DE
 > | 配额     | 接口                                                                 |
 > | -------- | -------------------------------------------------------------------- |
 > | 独立一份 | `/products/list`、`/products/detail`（两者**共用**这一份）           |
-> | 独立一份 | `/order/list`                                                        |
+> | 共用一份 | `/order/list`、`/order/transactions`                                                        |
 > | 独立一份 | `/order/query`                                                       |
 > | 独立一份 | `/order/usage`                                                       |
 > | 独立一份 | `/iccid/profile`                                                     |
@@ -288,7 +289,7 @@ apiKey=9:s:ak_demo&body.idempotencyKey=11:s:idem_0001&body.productCode=9:s:XP_DE
 
 | scope        | 覆盖接口                                                                                                                                                    |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `esim.read`  | `products/list` `products/detail` `cardType` `order/query` `order/list` `iccid/profile` `order/usage` `iccid/renew` `iccid/renewProducts` `account/balance` |
+| `esim.read`  | `products/list` `products/detail` `cardType` `order/query` `order/list` `order/transactions` `iccid/profile` `order/usage` `iccid/renew` `iccid/renewProducts` `account/balance` |
 | `esim.write` | `order/create` `order/renew` `order/refund` `sandbox/card/status`（仅沙盒，见 §7）                                                                          |
 
 缺 `esim.write` 调写接口 → `403 SCOPE_FORBIDDEN`（在签名校验**之后**判定，所以它确实是权限问题，不是签名问题）。
@@ -1580,6 +1581,27 @@ public List<JsonNode> listOrdersByUser(XpinEsimClient client, String externalUse
 ```
 
 > **按 `iccid` 查是对账的主要抓手**：一张卡的开卡单与全部续订单都挂在同一个 ICCID 下，一次查全。
+
+---
+
+### 4.6.1 订单流水 `/order/transactions`
+
+按时间升序查询当前商户的成功订单、失败订单和已确认退款。下例查询 UTC 时间 2026 年 12 月的流水。
+
+```json
+{
+  "startTime": "2026-12-01T00:00:00.000Z",
+  "endTime": "2027-01-01T00:00:00.000Z",
+  "pageSize": 20
+}
+```
+
+- 必填 `startTime`（含）和 `endTime`（不含），均为带时区的 ISO 8601 时间，精确到秒或毫秒。开始时间必须早于结束时间，否则返回 `400 ORDER_TIME_RANGE_INVALID`。
+- `pageSize` 默认 20，范围 1–100。翻页时重复原时间范围，并将上一页的 `nextPageToken` 传入 `pageToken`。游标有效期 15 分钟，仅限本商户、环境和接口使用，校验失败返回 `400 ORDER_PAGE_TOKEN_INVALID`。
+- 响应结构和商品快照与 `/order/list` 相同。这里的 `orderStatus` 表示本条流水的状态。开卡或续订按订单受理时间列出，成功为 `FULFILLED`，失败为 `FAILED`。已退款订单保留原 `FULFILLED` 记录，并按退款确认时间另列一条 `REFUNDED`。时间相同时，成功和失败订单均排在退款记录之前。`fulfilledAt` 为原订单的履约时间，未履约时为 `null`。
+- 仅 `/order/transactions` 按本条流水的 `orderStatus` 调整已披露的 `product.settlementPrice`。例如原结算价为 `"2.000000"` 时，`FULFILLED` 返回正值 `"2.000000"`，`FAILED` 返回 `"0"`，`REFUNDED` 返回负值 `"-2.000000"`。适配器原本不返回该字段、返回 `null` 或占位值 `"0"` 时，保持原样。
+- 同一订单可以出现两次。例如 xp1、xp2 先后开卡，随后 xp1 退款，依次返回 xp1 的 `FULFILLED`、xp2 的 `FULFILLED` 和 xp1 的 `REFUNDED`。如果 xp1 上月开卡、本月退款，本月只返回它的退款记录。
+- 翻页期间才进入终态的订单可能落在已经读过的时间段内，对账时可重新查询该时间段。
 
 ---
 

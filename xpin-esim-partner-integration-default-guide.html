@@ -397,6 +397,8 @@
           >4.5 订单查询 <code>/order/query</code></a
         ><a class="l3" href="#46-订单列表-orderlist"
           >4.6 订单列表 <code>/order/list</code></a
+        ><a class="l3" href="#461-订单流水-ordertransactions"
+          >4.6.1 订单流水 <code>/order/transactions</code></a
         ><a class="l3" href="#47-续订资格判定-iccidrenew"
           >4.7 续订资格判定 <code>/iccid/renew</code></a
         ><a class="l3" href="#48-可续订商品-iccidrenewproducts"
@@ -430,7 +432,7 @@
       </nav>
       <main>
         <blockquote class="note">
-          <p><strong>文档版本：beta</strong>（2026-11-12）</p>
+          <p><strong>文档版本：V1.1</strong>（2026-12-31）</p>
           <p>
             面向下游分销商的接入文档，覆盖认证、目录、开卡、幂等、履约、ICCID、续订、退款、余额、回调十条链路。
             文中的响应样本取自接口的真实返回，其中
@@ -492,6 +494,11 @@
           <li>
             <a href="#46-订单列表-orderlist"
               >4.6 订单列表 <code>/order/list</code></a
+            >
+          </li>
+          <li>
+            <a href="#461-订单流水-ordertransactions"
+              >4.6.1 订单流水 <code>/order/transactions</code></a
             >
           </li>
           <li>
@@ -1051,8 +1058,8 @@
                   </td>
                 </tr>
                 <tr>
-                  <td>独立一份</td>
-                  <td><code>/order/list</code></td>
+                  <td>共用一份</td>
+                  <td><code>/order/list</code>、<code>/order/transactions</code></td>
                 </tr>
                 <tr>
                   <td>独立一份</td>
@@ -1124,7 +1131,8 @@
                 <td>
                   <code>products/list</code> <code>products/detail</code>
                   <code>cardType</code> <code>order/query</code>
-                  <code>order/list</code> <code>iccid/profile</code>
+                  <code>order/list</code> <code>order/transactions</code>
+                  <code>iccid/profile</code>
                   <code>order/usage</code> <code>iccid/renew</code>
                   <code>iccid/renewProducts</code> <code>account/balance</code>
                 </td>
@@ -3951,6 +3959,42 @@ public JsonNode waitForFulfilled(XpinEsimClient client, String clientOrderNo,
             >：一张卡的开卡单与全部续订单都挂在同一个 ICCID 下，一次查全。
           </p>
         </blockquote>
+        <hr />
+        <h3 id="461-订单流水-ordertransactions">
+          4.6.1 订单流水 <code>/order/transactions</code
+          ><a class="anchor" href="#461-订单流水-ordertransactions">#</a>
+        </h3>
+        <p>
+          按时间升序查询当前商户的成功订单、失败订单和已确认退款。下例查询 UTC 时间 2026 年 12 月的流水。
+        </p>
+        <figure class="code" data-lang="json">
+          <button class="copy" type="button">复制</button>
+          <pre><code>{
+  "startTime": "2026-12-01T00:00:00.000Z",
+  "endTime": "2027-01-01T00:00:00.000Z",
+  "pageSize": 20
+}</code></pre>
+        </figure>
+        <ul>
+          <li>
+            必填 <code>startTime</code>（含）和 <code>endTime</code>（不含），均为带时区的 ISO 8601 时间，精确到秒或毫秒。开始时间必须早于结束时间，否则返回 <code>400 ORDER_TIME_RANGE_INVALID</code>。
+          </li>
+          <li>
+            <code>pageSize</code> 默认 20，范围 1–100。翻页时重复原时间范围，并将上一页的 <code>nextPageToken</code> 传入 <code>pageToken</code>。游标有效期 15 分钟，仅限本商户、环境和接口使用，校验失败返回 <code>400 ORDER_PAGE_TOKEN_INVALID</code>。
+          </li>
+          <li>
+            响应结构和商品快照与 <code>/order/list</code> 相同。这里的 <code>orderStatus</code> 表示本条流水的状态。开卡或续订按订单受理时间列出，成功为 <code>FULFILLED</code>，失败为 <code>FAILED</code>。已退款订单保留原 <code>FULFILLED</code> 记录，并按退款确认时间另列一条 <code>REFUNDED</code>。时间相同时，成功和失败订单均排在退款记录之前。<code>fulfilledAt</code> 为原订单的履约时间，未履约时为 <code>null</code>。
+          </li>
+          <li>
+            仅 <code>/order/transactions</code> 按本条流水的 <code>orderStatus</code> 调整已披露的 <code>product.settlementPrice</code>。例如原结算价为 <code>"2.000000"</code> 时，<code>FULFILLED</code> 返回正值 <code>"2.000000"</code>，<code>FAILED</code> 返回 <code>"0"</code>，<code>REFUNDED</code> 返回负值 <code>"-2.000000"</code>。适配器原本不返回该字段、返回 <code>null</code> 或占位值 <code>"0"</code> 时，保持原样。
+          </li>
+          <li>
+            同一订单可以出现两次。例如 xp1、xp2 先后开卡，随后 xp1 退款，依次返回 xp1 的 <code>FULFILLED</code>、xp2 的 <code>FULFILLED</code> 和 xp1 的 <code>REFUNDED</code>。如果 xp1 上月开卡、本月退款，本月只返回它的退款记录。
+          </li>
+          <li>
+            翻页期间才进入终态的订单可能落在已经读过的时间段内，对账时可重新查询该时间段。
+          </li>
+        </ul>
         <hr />
         <h3 id="47-续订资格判定-iccidrenew">
           4.7 续订资格判定 <code>/iccid/renew</code

@@ -389,7 +389,11 @@
       </nav>
       <main>
         <blockquote class="note">
-          <p><strong>文档版本：v1</strong>（2026-09-24）</p>
+          <p><strong>文档版本：V1.1</strong>（2026-11-24）</p>
+          <p>
+            v1.1 变更：套餐对象新增 <code>productCode</code>，查询商品详情时原样传入，见
+            <a href="#42-商品详情-productsdetail">§4.2</a>。
+          </p>
           <p>
             面向 <strong>eSIM 平台</strong>的 OpenAPI 接入文档，包括认证与签名、商品接口两部分。套餐对象按 eSIM 平台
             Provider API <strong>v1.0.2</strong> 的
@@ -1115,6 +1119,7 @@ function signInbound(secret, { apiKey, method, path, timestamp, nonce, body }) {
     "hasMore": true,
     "list": [
       {
+        "productCode": "XPIN_NA_50GB_90D",
         "planName": "North America 90D 50GB",
         "validity": 90,
         "dataCap": 51200,
@@ -1192,7 +1197,7 @@ async function listAllPlans() {
                 <td><code>productCode</code></td>
                 <td>string</td>
                 <td><strong>是</strong></td>
-                <td>长度 <code>[1, 160]</code></td>
+                <td>长度 <code>[1, 160]</code>；取列表中该套餐的 <code>productCode</code></td>
               </tr>
             </tbody>
           </table>
@@ -1205,6 +1210,7 @@ async function listAllPlans() {
           <button class="copy" type="button">复制</button>
           <pre><code>{
   "data": {
+    "productCode": "XPIN_NA_50GB_90D",
     "planName": "North America 90D 50GB",
     "validity": 90,
     "dataCap": 51200,
@@ -1227,14 +1233,16 @@ async function listAllPlans() {
         </p>
         <blockquote class="note">
           <p>
-            ℹ️ 套餐对象里没有商品码。需要单查某个套餐时，商品码由平台方提供；<strong>取全部套餐请用列表接口</strong>。
+            ℹ️ <code>productCode</code> 取列表中该套餐的 <code>productCode</code>，原样传入。<strong>不要从
+            <code>link</code> 里解析商品码</strong>：那是购买页地址，其中的参数不是本接口的查询键。
           </p>
         </blockquote>
         <hr />
 
         <h2 id="5-套餐对象-dataplan">5. 套餐对象 DataPlan<a class="anchor" href="#5-套餐对象-dataplan">#</a></h2>
         <p>
-          字段名、类型、枚举均与 eSIM 平台 Provider API v1.0.2 的 <code>DataPlan</code> 一致，五个必填字段
+          套餐结构基于 eSIM 平台 Provider API v1.0.2 的 <code>DataPlan</code>。
+          使用 <code>productCode</code> 查询商品详情。五个必填字段
           （<code>validity</code>、<code>dataCap</code>、<code>dataUnit</code>、<code>prices</code>、<code>coverages</code>）在每个套餐对象上都有。
         </p>
 
@@ -1251,6 +1259,16 @@ async function listAllPlans() {
               </tr>
             </thead>
             <tbody>
+              <tr>
+                <td><code>productCode</code></td>
+                <td>string</td>
+                <td>总是</td>
+                <td>平台附加</td>
+                <td>
+                  商品码，查询详情时原样传给 <a href="#42-商品详情-productsdetail"><code>/products/detail</code></a
+                  >。长度不超过 160，按不透明字符串处理，不要解析
+                </td>
+              </tr>
               <tr>
                 <td><code>planName</code></td>
                 <td>string</td>
@@ -1301,6 +1319,13 @@ async function listAllPlans() {
                 <td>
                   售价。键是 ISO 4217 币种，值是 <strong>JSON 数字</strong>（不是字符串）。当前只有 <code>USD</code>
                 </td>
+              </tr>
+              <tr>
+                <td><code>newUsersOnly</code></td>
+                <td>boolean</td>
+                <td>仅售价为 0 时</td>
+                <td>可选</td>
+                <td>值为 <code>true</code>，表示仅限新用户购买。非零价套餐省略此字段。</td>
               </tr>
               <tr>
                 <td><code>link</code></td>
@@ -1435,6 +1460,10 @@ async function listAllPlans() {
             <code>link</code>，平台不会给出一个打不开的链接。
           </li>
           <li><code>planName</code>：套餐的对外名称，超过 100 个字符截断。</li>
+          <li>
+            <code>productCode</code>：同一个套餐在列表与详情里相同。商品码可能随平台数据调整而变化，请以最近一次列表为准；
+            详情返回 <code>PRODUCT_NOT_FOUND</code> 时，重新拉取列表。
+          </li>
         </ul>
 
         <h3 id="53-不输出的字段">5.3 不输出的字段<a class="anchor" href="#53-不输出的字段">#</a></h3>
@@ -1450,9 +1479,9 @@ async function listAllPlans() {
             </thead>
             <tbody>
               <tr>
-                <td><code>hasAds</code> / <code>payAsYouGo</code> / <code>newUserOnly</code></td>
+                <td><code>hasAds</code> / <code>payAsYouGo</code></td>
                 <td><code>false</code></td>
-                <td>无广告、不按量计费、不限新用户购买</td>
+                <td>无广告、不按量计费</td>
               </tr>
               <tr>
                 <td><code>maxSpeed</code></td>
@@ -1491,6 +1520,7 @@ async function listAllPlans() {
         <figure class="code" data-lang="json">
           <button class="copy" type="button">复制</button>
           <pre><code>{
+  "productCode": "XPIN_NA_50GB_90D",
   "planName": "North America 90D 50GB",
   "validity": 90,
   "dataCap": 51200,
@@ -1507,6 +1537,7 @@ async function listAllPlans() {
         <figure class="code" data-lang="json">
           <button class="copy" type="button">复制</button>
           <pre><code>{
+  "productCode": "XPIN_AF_UNL_5D",
   "planName": "Africa  Unlimited 5 Days",
   "validity": 5,
   "dataCap": 2,

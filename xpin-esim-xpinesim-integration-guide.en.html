@@ -396,7 +396,11 @@
       </nav>
       <main>
         <blockquote class="note">
-          <p><strong>Document version: v1</strong> (2026-09-24)</p>
+          <p><strong>Document version: V1.1</strong> (2026-11-24)</p>
+          <p>
+            Changes in v1.1: plan objects now carry <code>productCode</code>; pass it unchanged to look up a plan's
+            detail, see <a href="#42-product-detail-productsdetail">§4.2</a>.
+          </p>
           <p>
             OpenAPI integration guide for the <strong>eSIM platform</strong>, covering authentication and signing, and
             the product endpoints. Plan objects follow the <code>DataPlan</code> structure of the eSIM platform's
@@ -699,9 +703,14 @@ Step 2  HTTP status == 200  -&gt;  A platform response. Parse the JSON and check
           <code>2.0</code> are both treated as integers). Decimals, out-of-range integers, <code>NaN</code> and
           <code>Infinity</code> are <strong>always rejected — do not try to encode them</strong>. Request bodies for
           this channel only contain <code>pageNo</code>, <code>pageSize</code> and <code>productCode</code>, so normal
-          use never hits this rule. There are also two structural limits: nesting depth 8 and 512 leaves in total;
-          exceeding them yields <code>CANONICAL_TOO_DEEP</code> and <code>CANONICAL_TOO_LARGE</code> respectively (both
-          <code>400</code>).
+          use never hits this rule.
+        </p>
+        <p>
+          XPIN checks the entire signed object, including the six fields alongside <code>body</code>.
+          The root counts as one node at depth 0. Each object, array and scalar value counts as one node,
+          including empty containers and <code>null</code>. The maximum depth is 8 and the maximum total is 512 nodes.
+          Exceeding these limits returns <code>400 CANONICAL_TOO_DEEP</code> or
+          <code>400 CANONICAL_TOO_LARGE</code>, respectively.
         </p>
         <p><strong>R3 Literal for each entry</strong> (length-prefixed):</p>
         <figure class="code">
@@ -1154,12 +1163,13 @@ function signInbound(secret, { apiKey, method, path, timestamp, nonce, body }) {
     "hasMore": true,
     "list": [
       {
+        "productCode": "XPIN_NA_50GB_90D",
         "planName": "North America 90D 50GB",
         "validity": 90,
         "dataCap": 51200,
         "dataUnit": "MB",
         "prices": { "USD": 87.9 },
-        "link": "https://xtella.ai/product?productCode=B-103-ES-AU-T-C4-CTM-90D%2F90D-50GB",
+        "link": "https://www.xpin.network/product?productCode=B-103-ES-AU-T-C4-CTM-90D%2F90D-50GB",
         "capacityInfo": "50GB high-speed data, stop when used up",
         "coverages": ["CA", "MX", "US"],
         "subscription": false,
@@ -1174,14 +1184,14 @@ function signInbound(secret, { apiKey, method, path, timestamp, nonce, body }) {
         </figure>
 
         <p>
-          <strong>Fetching all plans</strong> (Node.js 18 or later, built-in <code>fetch</code>;
-          <code>signInbound</code> is the implementation from <a href="#34-signing-clients">§3.4</a>)
+          <strong>Fetching all plans</strong> requires Node.js 18 or later with built-in <code>fetch</code>.
+          Paste the Node.js signing example from <a href="#34-signing-clients">§3.4</a> into a CommonJS file,
+          then append the code below. It reuses <code>crypto</code> and <code>signInbound</code> from that example.
+          Set <code>XPIN_APP_KEY</code> and <code>XPIN_APP_SECRET</code> before calling <code>listAllPlans()</code>.
         </p>
         <figure class="code" data-lang="js">
           <button class="copy" type="button">Copy</button>
-          <pre><code>const crypto = require('crypto')
-
-const BASE = 'https://sandboxapi.xpin.network'
+          <pre><code>const BASE = 'https://sandboxapi.xpin.network'
 const APP_KEY = process.env.XPIN_APP_KEY
 const APP_SECRET = process.env.XPIN_APP_SECRET
 
@@ -1231,7 +1241,7 @@ async function listAllPlans() {
                 <td><code>productCode</code></td>
                 <td>string</td>
                 <td><strong>Yes</strong></td>
-                <td>Length <code>[1, 160]</code></td>
+                <td>Length <code>[1, 160]</code>; the plan's <code>productCode</code> from the list</td>
               </tr>
             </tbody>
           </table>
@@ -1244,12 +1254,13 @@ async function listAllPlans() {
           <button class="copy" type="button">Copy</button>
           <pre><code>{
   "data": {
+    "productCode": "XPIN_NA_50GB_90D",
     "planName": "North America 90D 50GB",
     "validity": 90,
     "dataCap": 51200,
     "dataUnit": "MB",
     "prices": { "USD": 87.9 },
-    "link": "https://xtella.ai/product?productCode=B-103-ES-AU-T-C4-CTM-90D%2F90D-50GB",
+    "link": "https://www.xpin.network/product?productCode=B-103-ES-AU-T-C4-CTM-90D%2F90D-50GB",
     "capacityInfo": "50GB high-speed data, stop when used up",
     "coverages": ["CA", "MX", "US"],
     "subscription": false,
@@ -1266,16 +1277,17 @@ async function listAllPlans() {
         </p>
         <blockquote class="note">
           <p>
-            ℹ️ Plan objects do not include a product code. To look up a single plan, get its product code from the
-            platform; <strong>to fetch all plans, use the list endpoint</strong>.
+            ℹ️ Pass the plan's <code>productCode</code> from the list unchanged. <strong>Do not parse a product code out
+            of <code>link</code></strong>: it is a purchase-page address, and its parameters are not keys for this endpoint.
           </p>
         </blockquote>
         <hr />
 
         <h2 id="5-plan-object-dataplan">5. Plan Object DataPlan<a class="anchor" href="#5-plan-object-dataplan">#</a></h2>
         <p>
-          Field names, types and enums all match the <code>DataPlan</code> of the eSIM platform's Provider API v1.0.2,
-          and the five required fields (<code>validity</code>, <code>dataCap</code>, <code>dataUnit</code>, <code>prices</code>,
+          Plans follow the <code>DataPlan</code> structure of the eSIM platform's Provider API v1.0.2.
+          Use <code>productCode</code> to look up a plan.
+          The five required fields (<code>validity</code>, <code>dataCap</code>, <code>dataUnit</code>, <code>prices</code>,
           <code>coverages</code>) are present on every plan object.
         </p>
 
@@ -1292,6 +1304,17 @@ async function listAllPlans() {
               </tr>
             </thead>
             <tbody>
+              <tr>
+                <td><code>productCode</code></td>
+                <td>string</td>
+                <td>Always</td>
+                <td>Platform addition</td>
+                <td>
+                  Product code; pass it unchanged to
+                  <a href="#42-product-detail-productsdetail"><code>/products/detail</code></a>. Up to 160 characters;
+                  treat it as an opaque string and do not parse it
+                </td>
+              </tr>
               <tr>
                 <td><code>planName</code></td>
                 <td>string</td>
@@ -1352,6 +1375,13 @@ async function listAllPlans() {
                   Price. Keys are ISO 4217 currency codes; values are <strong>JSON numbers</strong> (not strings).
                   Currently only <code>USD</code>
                 </td>
+              </tr>
+              <tr>
+                <td><code>newUsersOnly</code></td>
+                <td>boolean</td>
+                <td>Only when the price is zero</td>
+                <td>Optional</td>
+                <td>Always <code>true</code> for free plans, which only new users can purchase. Paid plans omit this field.</td>
               </tr>
               <tr>
                 <td><code>link</code></td>
@@ -1499,6 +1529,11 @@ async function listAllPlans() {
             <code>link</code> — the platform never returns a link that does not open.
           </li>
           <li><code>planName</code>: the plan's public name, truncated beyond 100 characters.</li>
+          <li>
+            <code>productCode</code>: the same for a plan in the list and in its detail. Product codes can change when the
+            platform's data is adjusted, so use the codes from your latest list; if a detail lookup returns
+            <code>PRODUCT_NOT_FOUND</code>, fetch the list again.
+          </li>
         </ul>
 
         <h3 id="53-fields-not-returned">5.3 Fields Not Returned<a class="anchor" href="#53-fields-not-returned">#</a></h3>
@@ -1517,9 +1552,9 @@ async function listAllPlans() {
             </thead>
             <tbody>
               <tr>
-                <td><code>hasAds</code> / <code>payAsYouGo</code> / <code>newUserOnly</code></td>
+                <td><code>hasAds</code> / <code>payAsYouGo</code></td>
                 <td><code>false</code></td>
-                <td>No ads, not pay-as-you-go, not limited to new users</td>
+                <td>No ads or usage-based billing</td>
               </tr>
               <tr>
                 <td><code>maxSpeed</code></td>
@@ -1558,12 +1593,13 @@ async function listAllPlans() {
         <figure class="code" data-lang="json">
           <button class="copy" type="button">Copy</button>
           <pre><code>{
+  "productCode": "XPIN_NA_50GB_90D",
   "planName": "North America 90D 50GB",
   "validity": 90,
   "dataCap": 51200,
   "dataUnit": "MB",
   "prices": { "USD": 87.9 },
-  "link": "https://xtella.ai/product?productCode=B-103-ES-AU-T-C4-CTM-90D%2F90D-50GB",
+  "link": "https://www.xpin.network/product?productCode=B-103-ES-AU-T-C4-CTM-90D%2F90D-50GB",
   "capacityInfo": "50GB high-speed data, stop when used up",
   "coverages": ["CA", "MX", "US"],
   "subscription": false,
@@ -1574,6 +1610,7 @@ async function listAllPlans() {
         <figure class="code" data-lang="json">
           <button class="copy" type="button">Copy</button>
           <pre><code>{
+  "productCode": "XPIN_AF_UNL_5D",
   "planName": "Africa  Unlimited 5 Days",
   "validity": 5,
   "dataCap": 2,
@@ -1581,7 +1618,7 @@ async function listAllPlans() {
   "dataCapPer": "day",
   "reducedSpeed": 512,
   "prices": { "USD": 29.9 },
-  "link": "https://xtella.ai/product?productCode=D-111-ES-AU-C4-D-CTM-5D%2F365D-Unlimited",
+  "link": "https://www.xpin.network/product?productCode=D-111-ES-AU-C4-D-CTM-5D%2F365D-Unlimited",
   "capacityInfo": "Unlimited",
   "coverages": ["CD", "CI", "CM", "DZ", "EG", "GH", "KE", "LR", "MA", "MG", "MZ", "SC", "TN", "TZ", "ZA", "ZM"],
   "subscription": false,
